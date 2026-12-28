@@ -1,0 +1,153 @@
+# stripes.zbr -- how the zebra gets its stripes.
+#
+# Alan Turing, 1952: two chemicals, one fed in steadily (U), one that feeds on it and
+# decays (V), both diffusing, V more slowly. Uniform mush is unstable; a pattern grows
+# out of noise with nothing drawing it. This is the Gray-Scott form of that idea.
+#
+# One addition: the diffusion is ANISOTROPIC. Each cell diffuses faster along a
+# direction that varies across the canvas, and the stripes that emerge follow that
+# flow -- upright down the flank, bending round the haunch, flattening down the leg.
+# Nothing in the program draws a stripe; it only says which way the skin "leans".
+#
+#   zebra --release stripes.zbr -- [steps] [out.ppm] [noise|front] [slow]
+
+var W: int = 360
+var H: int = 240
+
+def idx(x: int, y: int): int
+    return ((y + H) % H) * W + ((x + W) % W)
+
+def smoothstep(e0: float, e1: float, x: float): float
+    var t: float = (x - e0) / (e1 - e0)
+    if t < 0.0
+        t = 0.0
+    if t > 1.0
+        t = 1.0
+    return t * t * (3.0 - 2.0 * t)
+
+# The direction the stripes should run at (x, y), in radians: 0 is horizontal.
+def stripeAngle(x: int, y: int): float
+    var fx: float = x.toFloat() / W.toFloat()
+    var fy: float = y.toFloat() / H.toFloat()
+    var upright: float = Math.PI / 2.0
+    # the haunch: arcs round a centre high on the right, so stripes curve into chevrons
+    var cx: float = 0.86
+    var cy: float = 0.30
+    var dx: float = fx - cx
+    var dy: float = (fy - cy) * H.toFloat() / W.toFloat()
+    var around: float = Math.atan2(dy, dx) + Math.PI / 2.0
+    var haunch: float = smoothstep(0.52, 0.78, fx) * (1.0 - smoothstep(0.80, 0.95, fy))
+    # the legs: the lowest band runs flat
+    var leg: float = smoothstep(0.70, 0.90, fy)
+    var a: float = upright + haunch * (around - upright)
+    return a + leg * (0.0 - a)
+
+def main()
+    var args = sys.args()
+    var steps: int = 12000
+    var out: str = "stripes.ppm"
+    var mode: str = "noise"
+    var slow: float = 0.2     # diffusion across the stripe direction (along it is 1.0)
+    if args.count() > 1
+        steps = args.at(1).toInt()
+    if args.count() > 2
+        out = args.at(2)
+    if args.count() > 3
+        mode = args.at(3)
+    if args.count() > 4
+        slow = args.at(4).toFloat()
+
+    var n: int = W * H
+    var du: float = 0.16
+    var dv: float = 0.08
+    var feed: float = 0.037
+    var kill: float = 0.060
+    var fast: float = 1.0
+
+    # per cell, the diffusion tensor written as three coefficients of u_xx, u_yy, u_xy
+    var axx = List(float)()
+    var ayy = List(float)()
+    var axy = List(float)()
+    for y in 0..H
+        for x in 0..W
+            var th: float = stripeAngle(x, y)
+            var c: float = Math.cos(th)
+            var s: float = Math.sin(th)
+            axx.add(fast * c * c + slow * s * s)
+            ayy.add(fast * s * s + slow * c * c)
+            axy.add(2.0 * c * s * (fast - slow))
+
+    Random.seed(1952)
+    var u = List(float)()
+    var v = List(float)()
+    for i in 0..n
+        u.add(1.0)
+        v.add(0.0)
+    if mode == "front"
+        # a thin seam of V down the left edge, with a little noise in it. The pattern
+        # sweeps right from there, laying stripes down behind the front the way a growing
+        # embryo is thought to, instead of crystallising everywhere at once.
+        for fy in 0..H
+            for fx in 0..4
+                var fj: int = idx(fx, fy)
+                u[fj] = 0.5
+                v[fj] = 0.25 + 0.1 * Random.randFloat()
+    else
+        # scattered specks of V: the noise the pattern grows from
+        for k in 0..400
+            var px: int = Random.randInt(0, W - 1)
+            var py: int = Random.randInt(0, H - 1)
+            for oy in 0..3
+                for ox in 0..3
+                    var j: int = idx(px + ox, py + oy)
+                    u[j] = 0.5
+                    v[j] = 0.25 + 0.1 * Random.randFloat()
+
+    var u2 = List(float)()
+    var v2 = List(float)()
+    for i2 in 0..n
+        u2.add(0.0)
+        v2.add(0.0)
+
+    for step in 0..steps
+        for y in 0..H
+            var ym: int = ((y + H - 1) % H) * W
+            var y0: int = y * W
+            var yp: int = ((y + 1) % H) * W
+            for x in 0..W
+                var xm: int = (x + W - 1) % W
+                var xp: int = (x + 1) % W
+                var i: int = y0 + x
+                var uc: float = u[i]
+                var vc: float = v[i]
+                var uxx: float = u[y0 + xp] + u[y0 + xm] - 2.0 * uc
+                var uyy: float = u[yp + x] + u[ym + x] - 2.0 * uc
+                var uxy: float = (u[yp + xp] - u[ym + xp] - u[yp + xm] + u[ym + xm]) * 0.25
+                var vxx: float = v[y0 + xp] + v[y0 + xm] - 2.0 * vc
+                var vyy: float = v[yp + x] + v[ym + x] - 2.0 * vc
+                var vxy: float = (v[yp + xp] - v[ym + xp] - v[yp + xm] + v[ym + xm]) * 0.25
+                var lu: float = axx[i] * uxx + ayy[i] * uyy + axy[i] * uxy
+                var lv: float = axx[i] * vxx + ayy[i] * vyy + axy[i] * vxy
+                var uvv: float = uc * vc * vc
+                u2[i] = uc + du * lu - uvv + feed * (1.0 - uc)
+                v2[i] = vc + dv * lv + uvv - (feed + kill) * vc
+        var tu = u
+        u = u2
+        u2 = tu
+        var tv = v
+        v = v2
+        v2 = tv
+        if step % 2000 == 0
+            print("step ${step}")
+
+    # V high = a dark stripe; cream elsewhere
+    var sb = StringBuilder()
+    sb.append("P3\n${W} ${H}\n255\n")
+    for i3 in 0..n
+        var t: float = smoothstep(0.12, 0.28, v[i3])
+        var r: int = (246.0 - t * 228.0).toInt()
+        var g: int = (240.0 - t * 224.0).toInt()
+        var b: int = (226.0 - t * 210.0).toInt()
+        sb.append("${r} ${g} ${b}\n")
+    File.write(out, sb.toString())
+    print("wrote ${out} after ${steps} steps")
