@@ -45,3 +45,7 @@ and slow across it (`axx`, `ayy`, `axy`, the coefficients of u_xx, u_yy and u_xy
 Ideas not done: a silhouette mask (stripes only inside a zebra outline); a growing domain
 (Bard 1981: stripes laid early and stretched, which is why the haunch stripes are broad);
 motion dazzle, an animation of the striped field moving, to see the barber-pole illusion.
+
+## Licence
+
+MIT; see [LICENSE](LICENSE).
